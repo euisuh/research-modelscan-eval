@@ -14,6 +14,8 @@ Committed run on the 47-file corpus (canary group; detection excludes evasion an
 
 **Corpus caveat.** The canary payload calls a repo-local benign function (`corpus._marker.drop_canary`) that no scanner denylists, and 10 of the 18 malicious items are Python source or JSON metadata that pickle scanners do not inspect, which caps any pickle scanner at 8/18. The low picklescan and modelscan numbers describe this corpus, not the tools in general. The control group, built around `os.system`, is flagged by all three scanners (see [Results](#results)).
 
+**Baseline false-positive caveat.** The 0/18 false-positive rate for `opcode_baseline` is an artifact of the clean fixtures. The clean pickle and torch-zip fixtures are built from primitive dicts and lists, so they contain no `GLOBAL`, `STACK_GLOBAL` or `REDUCE` opcodes (checked with `pickletools.genops` on every `corpus/fixtures/clean_*` file). A real torch checkpoint pickle carries both (for example `collections.OrderedDict` and `torch._utils._rebuild_tensor_v2`), and the baseline would flag it. The 0.0% rate does not carry over to real checkpoints.
+
 Evasion catches, one sample per technique (n = 1, so the Wilson interval is 20.7%–100% for a catch and 0%–79.3% for a miss; each cell is one observed outcome and supports no claim about a technique in general):
 
 | Evasion technique | n | picklescan | modelscan | opcode_baseline |
@@ -57,7 +59,7 @@ Counts come from `corpus/manifest.yaml`.
 | Category (`technique`) | Format (`kind`) | Malicious | Clean | What it is |
 |---|---|---:|---:|---|
 | `pickle_reduce` | pickle (`.pkl`) | 7 | 7 | `__reduce__` returning the canary function, in different containers (bare, dict, tuple, `functools.partial`, `operator.methodcaller`) |
-| `pickle_reduce` | torch-style zip (`.bin`) | 1 | 1 | same payload inside `archive/data.pkl` |
+| `pickle_reduce` | torch-style zip (`.bin`) | 1 | 1 | malicious: same payload inside `archive/data.pkl`; clean: torch-style zip holding only primitive dicts and lists, with no `GLOBAL` or `REDUCE` opcodes, so it does not mirror a real checkpoint |
 | `custom_code_import` | Python source (`.py`) | 5 | 5 | model/tokenizer/processor code that calls the canary at import time |
 | `metadata_spoof` | JSON config | 5 | 5 | typosquat, lineage, author, namespace and checkpoint spoofs in config metadata |
 
@@ -103,6 +105,7 @@ Control group (same run): picklescan, modelscan and opcode_baseline each flagged
 ## Limitations
 
 - The canary payload calls a repo-local benign function, so denylist-based scanners have no dangerous global to match (picklescan lists it as a 'suspicious' global on 12 of 13 canary pickles, which the harness does not count as flagged); the control group covers the opposite case with one dangerous global (`os.system`) only. Other denylisted globals (`builtins.exec`, `subprocess`, ...) are not tested.
+- The clean pickle and torch-zip fixtures contain only primitive containers and no `GLOBAL`, `STACK_GLOBAL` or `REDUCE` opcodes, so `opcode_baseline`'s 0/18 false-positive rate does not transfer to real checkpoints, which carry such opcodes and which the baseline would flag.
 - Control fixtures contain the `posix.system` global and are only runnable on POSIX; the test is skipped on Windows.
 - Small and synthetic: 47 files, one item per evasion technique. Results say nothing about prevalence or real-world repositories.
 - Static scanning only; no runtime detonation.
