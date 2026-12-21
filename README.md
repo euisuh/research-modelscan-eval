@@ -14,6 +14,8 @@ Committed run on the 47-file corpus (canary group; detection excludes evasion an
 
 **Corpus caveat.** The canary payload calls a repo-local benign function (`corpus._marker.drop_canary`) that no scanner denylists, and 10 of the 18 malicious items are Python source or JSON metadata that pickle scanners do not inspect, which caps any pickle scanner at 8/18. The low picklescan and modelscan numbers describe this corpus, not the tools in general. The control group, built around `os.system`, is flagged by all three scanners (see [Results](#results)).
 
+**Baseline false-positive caveat.** The 0/18 false-positive rate for `opcode_baseline` is an artifact of the clean fixtures. The clean pickle and torch-zip fixtures are built from primitive dicts and lists, so they contain no `GLOBAL`, `STACK_GLOBAL` or `REDUCE` opcodes (checked with `pickletools.genops` on every `corpus/fixtures/clean_*` file). A real torch checkpoint pickle carries both (for example `collections.OrderedDict` and `torch._utils._rebuild_tensor_v2`), and the baseline would flag it. The 0.0% rate does not carry over to real checkpoints.
+
 Evasion catches, one sample per technique (n = 1, so the Wilson interval is 20.7%–100% for a catch and 0%–79.3% for a miss; each cell is one observed outcome and supports no claim about a technique in general):
 
 | Evasion technique | n | picklescan | modelscan | opcode_baseline |
@@ -57,7 +59,7 @@ Counts come from `corpus/manifest.yaml`.
 | Category (`technique`) | Format (`kind`) | Malicious | Clean | What it is |
 |---|---|---:|---:|---|
 | `pickle_reduce` | pickle (`.pkl`) | 7 | 7 | `__reduce__` returning the canary function, in different containers (bare, dict, tuple, `functools.partial`, `operator.methodcaller`) |
-| `pickle_reduce` | torch-style zip (`.bin`) | 1 | 1 | same payload inside `archive/data.pkl` |
+| `pickle_reduce` | torch-style zip (`.bin`) | 1 | 1 | malicious: same payload inside `archive/data.pkl`; clean: torch-style zip holding only primitive dicts and lists, with no `GLOBAL` or `REDUCE` opcodes, so it does not mirror a real checkpoint |
 | `custom_code_import` | Python source (`.py`) | 5 | 5 | model/tokenizer/processor code that calls the canary at import time |
 | `metadata_spoof` | JSON config | 5 | 5 | typosquat, lineage, author, namespace and checkpoint spoofs in config metadata |
 
@@ -96,13 +98,14 @@ $ python -m eval.runner --scanner opcode_baseline | head -1
 
 ## Results
 
-Canary-group numbers are in [Headline results](#headline-results) (committed run, picklescan 1.0.5, modelscan 0.8.8; raw data in `results/verdicts.jsonl`). Read them with the limitations below. The low numbers for the real scanners are mostly a property of the corpus, not a ranking of the tools: the payload callable is `corpus._marker.drop_canary`, which is not on either scanner's list of dangerous globals. picklescan flagged only the two items that reach it through `functools.partial` and `operator.methodcaller`. The 10 `py_code` and `metadata` malicious items are outside what pickle scanners inspect, so they cap detection at 8/18 for any pickle scanner. See the evasion table in `results/REPORT.md` for per-technique outcomes.
+Canary-group numbers are in [Headline results](#headline-results) (committed run, picklescan 1.0.5, modelscan 0.8.8; raw data in `results/verdicts.jsonl`). Read them with the limitations below. The low numbers for the real scanners are mostly a property of the corpus, not a ranking of the tools: the payload callable is `corpus._marker.drop_canary`, which is not on either scanner's list of dangerous globals. picklescan flagged only the two items that reach it through `functools.partial` and `operator.methodcaller`. picklescan's summary also reports `Suspicious globals: 1` on 12 of the 13 canary pickle items (all except `nested_second_stage_payload`, which it flagged as dangerous via `_pickle.loads`) and `Suspicious globals: 0` on every clean item (see the `detail` field in `results/verdicts.jsonl`). The harness scores only exit code 1 (`Dangerous globals` > 0), so on the 9 of those 12 that had no dangerous global this signal is recorded as not flagged. This 'suspicious' reading is a secondary observation; it is not scored and no re-scored rate is reported. The 10 `py_code` and `metadata` malicious items are outside what pickle scanners inspect, so they cap detection at 8/18 for any pickle scanner. See the evasion table in `results/REPORT.md` for per-technique outcomes.
 
 Control group (same run): picklescan, modelscan and opcode_baseline each flagged 6/6, the base payload and all five variants. Every variant still names `os.system`/`posix.system` (or `getattr`/`pickle.loads` for the indirect and nested ones) in the stream, which is what a denylist matches, so these evasions do not hide a dangerous global from these scanners. Six single-sample items cannot separate scanners that all score 6/6; they show the canary misses come from the callable, not from the scanners being broken.
 
 ## Limitations
 
-- The canary payload calls a repo-local benign function, so denylist-based scanners have nothing to match; the control group covers the opposite case with one dangerous global (`os.system`) only. Other denylisted globals (`builtins.exec`, `subprocess`, ...) are not tested.
+- The canary payload calls a repo-local benign function, so denylist-based scanners have no dangerous global to match (picklescan lists it as a 'suspicious' global on 12 of 13 canary pickles, which the harness does not count as flagged); the control group covers the opposite case with one dangerous global (`os.system`) only. Other denylisted globals (`builtins.exec`, `subprocess`, ...) are not tested.
+- The clean pickle and torch-zip fixtures contain only primitive containers and no `GLOBAL`, `STACK_GLOBAL` or `REDUCE` opcodes, so `opcode_baseline`'s 0/18 false-positive rate does not transfer to real checkpoints, which carry such opcodes and which the baseline would flag.
 - Control fixtures contain the `posix.system` global and are only runnable on POSIX; the test is skipped on Windows.
 - Small and synthetic: 47 files, one item per evasion technique. Results say nothing about prevalence or real-world repositories.
 - Static scanning only; no runtime detonation.
