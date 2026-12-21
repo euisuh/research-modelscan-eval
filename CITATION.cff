@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: Jeong
     given-names: Euisuh
-repository-code: "https://github.com/euisuh/modelscan-eval"
+repository-code: "https://github.com/euisuh/research-modelscan-eval"
 license: MIT
 version: 0.1.0
 keywords:
